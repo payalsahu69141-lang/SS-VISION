@@ -1,13 +1,19 @@
 package ai.ssvision.app
 
 import android.graphics.ImageFormat
+import android.graphics.Rect
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.objects.ObjectDetector
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class VisionDetection(val label: String, val confidence: Float?, val trackingId: Int?)
+data class VisionDetection(
+    val label: String,
+    val confidence: Float?,
+    val trackingId: Int?,
+    val bounds: Rect
+)
 
 class VisionFrameAnalyzer(
     private val detector: ObjectDetector,
@@ -32,8 +38,12 @@ class VisionFrameAnalyzer(
             .addOnSuccessListener { objects ->
                 onResults(objects.map { item ->
                     val bestLabel = item.labels.maxByOrNull { it.confidence }
-                    VisionDetection(bestLabel?.text ?: "Unclassified object",
-                        bestLabel?.confidence, item.trackingId)
+                    VisionDetection(
+                        bestLabel?.text ?: "Unclassified object",
+                        bestLabel?.confidence,
+                        item.trackingId,
+                        Rect(item.boundingBox)
+                    )
                 })
             }
             .addOnFailureListener { error ->
