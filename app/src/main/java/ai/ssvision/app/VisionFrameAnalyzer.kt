@@ -5,13 +5,13 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.objects.ObjectDetector
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Processes one camera frame at a time and always releases its ImageProxy. */
+data class VisionDetection(val label: String, val confidence: Float?, val trackingId: Int?)
+
 class VisionFrameAnalyzer(
     private val detector: ObjectDetector,
-    private val onResults: (List<String>) -> Unit,
+    private val onResults: (List<VisionDetection>) -> Unit,
     private val onError: (String) -> Unit
 ) : ImageAnalysis.Analyzer {
     private val processing = AtomicBoolean(false)
@@ -21,29 +21,19 @@ class VisionFrameAnalyzer(
             imageProxy.close()
             return
         }
-
         val mediaImage = imageProxy.image
         if (mediaImage == null || imageProxy.format != ImageFormat.YUV_420_888) {
             imageProxy.close()
             processing.set(false)
             return
         }
-
-        val inputImage = InputImage.fromMediaImage(
-            mediaImage,
-            imageProxy.imageInfo.rotationDegrees
-        )
-
+        val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
         detector.process(inputImage)
             .addOnSuccessListener { objects ->
                 onResults(objects.map { item ->
-                    val label = item.labels.maxByOrNull { it.confidence }
-                    if (label == null) {
-                        "Object (unclassified)"
-                    } else {
-                        val score = String.format(Locale.US, "%.2f", label.confidence)
-                        "${label.text} — $score"
-                    }
+                    val bestLabel = item.labels.maxByOrNull { it.confidence }
+                    VisionDetection(bestLabel?.text ?: "Unclassified object",
+                        bestLabel?.confidence, item.trackingId)
                 })
             }
             .addOnFailureListener { error ->
