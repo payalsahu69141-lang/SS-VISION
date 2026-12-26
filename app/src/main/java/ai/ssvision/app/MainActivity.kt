@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AlertDialog
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var stopButton: Button
     private lateinit var cameraExecutor: ExecutorService
     private val motionTracker = MotionTracker()
+    private val latestMotionById = mutableMapOf<Int, MotionReport>()
     private val detector: ObjectDetector by lazy {
         val options = ObjectDetectorOptions.Builder().setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
             .enableMultipleObjects().enableClassification().build()
@@ -68,8 +70,9 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Live back-camera preview"
         }
         overlayView = VisionOverlayView(this).apply {
-            contentDescription = "Live object detection boxes and labels"
+            contentDescription = "Live object detection boxes. Tap a box for object details."
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            onObjectSelected = { showObjectDetails(it) }
         }
         cameraLayer.addView(previewView, FrameLayout.LayoutParams(-1, -1))
         cameraLayer.addView(overlayView, FrameLayout.LayoutParams(-1, -1))
@@ -84,6 +87,33 @@ class MainActivity : ComponentActivity() {
         stopButton = Button(this).apply { text = "Stop camera"; isEnabled = false; setOnClickListener { stopCamera() } }
         root.addView(stopButton, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
+    }
+
+    private fun showObjectDetails(item: VisionDetection) {
+        val confidence = item.confidence?.let { String.format(Locale.US, "%.1f%%", it * 100f) } ?: "Not provided by model"
+        val id = item.trackingId?.toString() ?: "Unavailable"
+        val centerX = (item.bounds.left + item.bounds.right) / 2f
+        val centerY = (item.bounds.top + item.bounds.bottom) / 2f
+        val xPercent = centerX / item.frameWidth * 100f
+        val yPercent = centerY / item.frameHeight * 100f
+        val motion = item.trackingId?.let { latestMotionById[it] }
+        val movement = motion?.let {
+            val speed = it.pixelSpeedPerSecond?.let { value -> String.format(Locale.US, "%.1f px/s", value) } ?: "Measuring"
+            it.direction + " • " + speed
+        } ?: "Not available"
+        val message = "Detected label: " + item.label +
+            "\nConfidence: " + confidence +
+            "\nTracking ID: " + id +
+            "\nFrame position: " + String.format(Locale.US, "X %.1f%%, Y %.1f%%", xPercent, yPercent) +
+            "\nBounding box (image px): L " + item.bounds.left + ", T " + item.bounds.top +
+            ", R " + item.bounds.right + ", B " + item.bounds.bottom +
+            "\nMovement: " + movement +
+            "\n\nNote: The detector label is a prediction, not a full identity or condition assessment."
+        AlertDialog.Builder(this)
+            .setTitle("Object details")
+            .setMessage(message)
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun requestCameraAndStart() {
@@ -117,13 +147,13 @@ class MainActivity : ComponentActivity() {
                         if (!cameraRunning) return@runOnUiThread
                         overlayView.setDetections(results)
                         val motion = motionTracker.update(results, SystemClock.elapsedRealtime())
+                        latestMotionById.clear()
+                        motion.forEach { report -> report.trackingId?.let { latestMotionById[it] = report } }
                         val details = results.take(6).mapIndexed { index, item ->
                             val confidence = item.confidence?.let { String.format(Locale.US, "%.0f%%", it * 100f) } ?: "N/A"
                             val movement = motion.getOrNull(index)
                             val movementText = movement?.let {
-                                val speed = it.pixelSpeedPerSecond?.let { value ->
-                                    String.format(Locale.US, "%.1f px/s", value)
-                                } ?: "measuring"
+                                val speed = it.pixelSpeedPerSecond?.let { value -> String.format(Locale.US, "%.1f px/s", value) } ?: "measuring"
                                 " • " + it.direction + " • " + speed
                             }.orEmpty()
                             (index + 1).toString() + ". " + item.label + " — " + confidence + movementText
@@ -156,6 +186,7 @@ class MainActivity : ComponentActivity() {
         imageAnalysis = null
         cameraProvider?.unbindAll()
         cameraRunning = false
+        latestMotionById.clear()
         if (::overlayView.isInitialized) overlayView.setDetections(emptyList())
         if (::startButton.isInitialized) startButton.isEnabled = true
         if (::stopButton.isInitialized) stopButton.isEnabled = false
