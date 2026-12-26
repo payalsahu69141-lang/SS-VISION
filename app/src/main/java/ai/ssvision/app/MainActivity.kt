@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         }
         overlayView = VisionOverlayView(this).apply {
             contentDescription = "Live object detection boxes. Tap a box for object details."
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
             onObjectSelected = { showObjectDetails(it) }
         }
         cameraLayer.addView(previewView, FrameLayout.LayoutParams(-1, -1))
