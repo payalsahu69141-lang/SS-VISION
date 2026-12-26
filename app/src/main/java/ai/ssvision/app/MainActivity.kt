@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private lateinit var cameraExecutor: ExecutorService
+    private val motionTracker = MotionTracker()
     private val detector: ObjectDetector by lazy {
         val options = ObjectDetectorOptions.Builder()
             .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
@@ -79,7 +81,7 @@ class MainActivity : ComponentActivity() {
             textSize = 14f
             setTextColor(Color.WHITE)
             setPadding(0, 16, 0, 16)
-            contentDescription = "Vision analysis results"
+            contentDescription = "Vision and motion analysis results"
         }
         root.addView(statusView)
         startButton = Button(this).apply {
@@ -139,18 +141,26 @@ class MainActivity : ComponentActivity() {
                     onResults = { results ->
                         runOnUiThread {
                             if (!cameraRunning) return@runOnUiThread
-                            val summary = SceneSummaryBuilder.build(results)
+                            val motion = motionTracker.update(results, SystemClock.elapsedRealtime())
                             val details = results.take(8).mapIndexed { index, item ->
                                 val confidence = item.confidence?.let {
                                     String.format(Locale.US, "%.2f", it)
                                 } ?: "label unavailable"
                                 val tracking = item.trackingId?.let { " • ID " + it }.orEmpty()
+                                val movement = motion.getOrNull(index)
+                                val motionText = movement?.let {
+                                    val speed = it.pixelSpeedPerSecond?.let { value ->
+                                        String.format(Locale.US, "%.1f px/s", value)
+                                    } ?: "measuring"
+                                    " • " + it.direction + " • " + speed
+                                }.orEmpty()
                                 (index + 1).toString() + ". " + item.label + " — " +
-                                    confidence + tracking
+                                    confidence + tracking + motionText
                             }.joinToString("\n")
                             statusView.text = "Live analysis active • " + results.size +
-                                " object(s)\n" + summary +
-                                if (details.isEmpty()) "" else "\n" + details
+                                " object(s)\n" + SceneSummaryBuilder.build(results) +
+                                if (details.isEmpty()) "" else "\n" + details +
+                                "\nMotion speed is image-relative (px/s), not real-world speed."
                         }
                     },
                     onError = { message ->
