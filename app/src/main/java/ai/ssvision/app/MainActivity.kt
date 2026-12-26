@@ -18,18 +18,17 @@ import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.objects.ObjectDetection
 import com.google.mlkit.vision.objects.ObjectDetector
 import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     companion object { private const val CAMERA_PERMISSION_REQUEST = 410 }
-
     private lateinit var previewView: PreviewView
     private lateinit var statusView: TextView
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private lateinit var cameraExecutor: ExecutorService
-
     private val detector: ObjectDetector by lazy {
         val options = ObjectDetectorOptions.Builder()
             .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
@@ -67,40 +66,36 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.rgb(110, 210, 190))
             setPadding(0, 4, 0, 16)
         })
-
         previewView = PreviewView(this).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             setBackgroundColor(Color.BLACK)
+            contentDescription = "Live back-camera preview"
         }
         root.addView(previewView, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-
         statusView = TextView(this).apply {
             text = "Camera is off. Tap Start camera to begin."
-            textSize = 15f
+            textSize = 14f
             setTextColor(Color.WHITE)
             setPadding(0, 16, 0, 16)
+            contentDescription = "Vision analysis results"
         }
         root.addView(statusView)
-
         startButton = Button(this).apply {
             text = "Start camera"
             setOnClickListener { requestCameraAndStart() }
         }
         root.addView(startButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
-
         stopButton = Button(this).apply {
             text = "Stop camera"
             isEnabled = false
             setOnClickListener { stopCamera() }
         }
         root.addView(stopButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
         setContentView(root)
     }
@@ -108,28 +103,18 @@ class MainActivity : ComponentActivity() {
     private fun requestCameraAndStart() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
-        ) {
-            startCamera()
-        } else {
-            requestPermissions(
-                arrayOf(Manifest.permission.CAMERA),
-                CAMERA_PERMISSION_REQUEST
-            )
-        }
+        ) startCamera() else requestPermissions(
+            arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST
+        )
     }
 
     override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<String>,
-        grantResults: IntArray
+        requestCode: Int, permissions: Array<String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == CAMERA_PERMISSION_REQUEST) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                startCamera()
-            } else {
-                statusView.text = "Camera permission denied. Camera remains off."
-            }
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCamera()
+            else statusView.text = "Camera permission denied. Camera remains off."
         }
     }
 
@@ -147,7 +132,6 @@ class MainActivity : ComponentActivity() {
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
-
                 val activeDetector = detector
                 detectorCreated = true
                 val frameAnalyzer = VisionFrameAnalyzer(
@@ -155,28 +139,29 @@ class MainActivity : ComponentActivity() {
                     onResults = { results ->
                         runOnUiThread {
                             if (!cameraRunning) return@runOnUiThread
-                            statusView.text = if (results.isEmpty()) {
-                                "Live analysis active\nNo recognizable objects in this frame."
-                            } else {
-                                "Live analysis active • ${results.size} object(s)\n" +
-                                    results.take(8).joinToString(separator = "\n")
-                            }
+                            val summary = SceneSummaryBuilder.build(results)
+                            val details = results.take(8).mapIndexed { index, item ->
+                                val confidence = item.confidence?.let {
+                                    String.format(Locale.US, "%.2f", it)
+                                } ?: "label unavailable"
+                                val tracking = item.trackingId?.let { " • ID " + it }.orEmpty()
+                                (index + 1).toString() + ". " + item.label + " — " +
+                                    confidence + tracking
+                            }.joinToString("\n")
+                            statusView.text = "Live analysis active • " + results.size +
+                                " object(s)\n" + summary +
+                                if (details.isEmpty()) "" else "\n" + details
                         }
                     },
                     onError = { message ->
                         runOnUiThread {
-                            if (cameraRunning) statusView.text = "Vision error: $message"
+                            if (cameraRunning) statusView.text = "Vision error: " + message
                         }
                     }
                 )
                 analysis.setAnalyzer(cameraExecutor, frameAnalyzer)
                 provider.unbindAll()
-                provider.bindToLifecycle(
-                    this,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    analysis
-                )
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                 imageAnalysis = analysis
                 cameraRunning = true
                 startButton.isEnabled = false
@@ -184,7 +169,9 @@ class MainActivity : ComponentActivity() {
                 statusView.text = "Live camera active. Analyzing frames on this device…"
             } catch (error: Exception) {
                 cameraRunning = false
-                statusView.text = "Could not start camera: ${error.localizedMessage}"
+                statusView.text = "Could not start camera: " + error.localizedMessage
+                startButton.isEnabled = true
+                stopButton.isEnabled = false
             }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -196,9 +183,8 @@ class MainActivity : ComponentActivity() {
         cameraRunning = false
         if (::startButton.isInitialized) startButton.isEnabled = true
         if (::stopButton.isInitialized) stopButton.isEnabled = false
-        if (::statusView.isInitialized) {
-            statusView.text = "Camera stopped. No frames are being analyzed."
-        }
+        if (::statusView.isInitialized) statusView.text =
+            "Camera stopped. No frames are being analyzed."
     }
 
     override fun onDestroy() {
