@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var cameraExecutor: ExecutorService
     private val motionTracker = MotionTracker()
     private val latestMotionById = mutableMapOf<Int, MotionReport>()
+    private var latestDetections: List<VisionDetection> = emptyList()
     private val detector: ObjectDetector by lazy {
         val options = ObjectDetectorOptions.Builder().setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
             .enableMultipleObjects().enableClassification().build()
@@ -96,6 +97,31 @@ class MainActivity : ComponentActivity() {
         val centerY = (item.bounds.top + item.bounds.bottom) / 2f
         val xPercent = centerX / item.frameWidth * 100f
         val yPercent = centerY / item.frameHeight * 100f
+        val boxWidth = item.bounds.width().toFloat().coerceAtLeast(1f)
+        val boxHeight = item.bounds.height().toFloat().coerceAtLeast(1f)
+        val aspect = boxWidth / boxHeight
+        val shapeEstimate = when {
+            aspect > 1.6f -> "Wide / horizontal"
+            aspect < 0.62f -> "Tall / vertical"
+            else -> "Compact / near-square"
+        }
+        val centerX = (item.bounds.left + item.bounds.right) / 2f
+        val centerY = (item.bounds.top + item.bounds.bottom) / 2f
+        val nearby = latestDetections.filter { it.trackingId != item.trackingId }.take(8).map { other ->
+            val ox = (other.bounds.left + other.bounds.right) / 2f
+            val oy = (other.bounds.top + other.bounds.bottom) / 2f
+            val horizontal = when {
+                ox < centerX - boxWidth * 0.5f -> "left"
+                ox > centerX + boxWidth * 0.5f -> "right"
+                else -> "near the same horizontal line"
+            }
+            val vertical = when {
+                oy < centerY - boxHeight * 0.5f -> "above"
+                oy > centerY + boxHeight * 0.5f -> "below"
+                else -> "near the same vertical line"
+            }
+            "• " + other.label + ": " + vertical + ", " + horizontal
+        }.joinToString("\n").ifEmpty { "No other objects currently detected" }
         val motion = item.trackingId?.let { latestMotionById[it] }
         val movement = motion?.let {
             val speed = it.pixelSpeedPerSecond?.let { value -> String.format(Locale.US, "%.1f px/s", value) } ?: "Measuring"
@@ -108,7 +134,9 @@ class MainActivity : ComponentActivity() {
             "\nBounding box (image px): L " + item.bounds.left + ", T " + item.bounds.top +
             ", R " + item.bounds.right + ", B " + item.bounds.bottom +
             "\nMovement: " + movement +
-            "\n\nNote: The detector label is a prediction, not a full identity or condition assessment."
+            "\nShape estimate (bounding-box ratio): " + shapeEstimate +
+            "\nNearby objects (image-relative):\n" + nearby +
+            "\n\nNote: Shape and spatial relations are rough image estimates, not verified physical properties."
         AlertDialog.Builder(this)
             .setTitle("Object details")
             .setMessage(message)
@@ -146,6 +174,7 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         if (!cameraRunning) return@runOnUiThread
                         overlayView.setDetections(results)
+                        latestDetections = results
                         val motion = motionTracker.update(results, SystemClock.elapsedRealtime())
                         latestMotionById.clear()
                         motion.forEach { report -> report.trackingId?.let { latestMotionById[it] = report } }
@@ -187,6 +216,7 @@ class MainActivity : ComponentActivity() {
         cameraProvider?.unbindAll()
         cameraRunning = false
         latestMotionById.clear()
+        latestDetections = emptyList()
         if (::overlayView.isInitialized) overlayView.setDetections(emptyList())
         if (::startButton.isInitialized) startButton.isEnabled = true
         if (::stopButton.isInitialized) stopButton.isEnabled = false
